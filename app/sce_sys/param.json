@@ -9,7 +9,7 @@
   "attribute3": 67636288,
   "conceptId": "99505",
   "contentBadgeType": 1,
-  "contentId": "UP9000-PPSA99505_00-JELLY50000000000",
+  "contentId": "UP9000-PPSA99506_00-JELLY50000000000",
   "contentVersion": "00.009.001",
   "downloadDataSize": 256,
   "gameIntent": {
@@ -25,10 +25,10 @@
   "localizedParameters": {
     "defaultLanguage": "en-US",
     "en-US": {
-      "titleName": "Jelly5"
+      "titleName": "JellyMS"
     },
     "nb-NO": {
-      "titleName": "Jelly5"
+      "titleName": "JellyMS"
     }
   },
   "masterVersion": "01.00",
@@ -39,6 +39,6 @@
   },
   "requiredSystemSoftwareVersion": "0x0000000000000000",
   "sdkVersion": "0x0000000000000000",
-  "titleId": "PPSA99505",
+  "titleId": "PPSA99506",
   "versionFileUri": ""
 }
