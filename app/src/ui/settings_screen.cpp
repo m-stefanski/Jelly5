@@ -57,7 +57,7 @@ const char *kHeaders[] = {"Konto", "Avspilling", "Seerr", "Generelt", "", "Hopp 
 int section_of(int row)
 {
     return row <= SettingsScreen::SignOut          ? 0
-           : row <= SettingsScreen::ThemeMusic     ? 1
+           : row <= SettingsScreen::LargePosterBadges ? 1
            : row <= SettingsScreen::SkipCommercial ? 5
            : row <= SettingsScreen::SeerrTest  ? 2
            : row == SettingsScreen::About      ? 4
@@ -110,6 +110,7 @@ const char *label_of(int row)
                                          T("Bruk svart bakgrunn (mørk modus)"),
                                          T("HDMI-bitstr\xC3\xB8m"),
                                          T("Temamusikk"),
+                                         T("Store plakatmerker med høy kontrast"),
                                          T("Intro"),
                                          T("Rulletekst"),
                                          T("Oppsummering"),
@@ -250,6 +251,7 @@ std::string SettingsScreen::value(Row r) const
     case Bitstream:   /* night mode needs the sound decoded here, so it wins */
         return !s.local.hdmi_bitstream ? T("Av") : s.local.night_mode ? T("Av med nattmodus") : T("På");
     case ThemeMusic: return s.local.theme_music ? T("På") : T("Av");
+    case LargePosterBadges: return s.local.large_poster_badges ? T("På") : T("Av");
     case VrAuto: return s.local.vr_auto ? T("På") : T("Av");
     case VrAmbilight: return s.local.vr_ambilight ? T("På") : T("Av");
     case VrSoftness: return s.local.vr_softness == 0 ? T("Skarp") : s.local.vr_softness == 2 ? T("Rolig") : T("Balansert");
@@ -370,6 +372,10 @@ void SettingsScreen::change(Row r, int dir)
         break;
     case ThemeMusic:
         s.local.theme_music = !s.local.theme_music;
+        settings::set_local(s.local);
+        break;
+    case LargePosterBadges:
+        s.local.large_poster_badges = !s.local.large_poster_badges;
         settings::set_local(s.local);
         break;
     case Updates:
