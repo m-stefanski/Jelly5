@@ -37,6 +37,9 @@ HttpResponse tracked_request(std::atomic<int> &streak, const std::string &method
 constexpr int kTimeout = 15;
 constexpr int kLiveSegment = 1;   /* seconds: a channel's HLS segments (see playback_info_as) */
 constexpr const char *kVersion = "0.0.1";
+#ifndef JELLY5_APP_NAME   /* a variant's own (scripts/variant.py) */
+#define JELLY5_APP_NAME "Jelly5"
+#endif
 constexpr const char *kFields = "Overview,Genres";            /* rows: what the UI shows */
 /* Rows: only the image types the UI draws (and their BlurHashes), one of each. */
 constexpr const char *kImages = "&enableImageTypes=Primary,Backdrop,Thumb,Logo&imageTypeLimit=1";
@@ -460,7 +463,7 @@ void Client::set_session(std::string token, std::string user_id, std::string use
 
 std::string Client::auth_header() const
 {
-    std::string h = "Authorization: MediaBrowser Client=\"Jelly5\", Device=\"" + header_safe(device_name_) +
+    std::string h = "Authorization: MediaBrowser Client=\"" JELLY5_APP_NAME "\", Device=\"" + header_safe(device_name_) +
                     "\", DeviceId=\"" + header_safe(device_id_) + "\", Version=\"" + kVersion + "\"";
     if (!token_.empty())
         h += ", Token=\"" + token_ + "\"";

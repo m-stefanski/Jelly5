@@ -88,7 +88,10 @@ ui_asset ui_asset_font_noto_symbols(void)
     return a;
 }
 
-__asm__(".section .rodata\n.balign 16\n.global nuvio_blob_img_wordmark\nnuvio_blob_img_wordmark:\n.incbin \"assets/brand/wordmark.png\"\n.byte 0\n.global nuvio_blob_img_wordmark_end\nnuvio_blob_img_wordmark_end:\n.previous\n");
+#ifndef JELLY5_WORDMARK
+#define JELLY5_WORDMARK "assets/brand/wordmark.png"
+#endif
+__asm__(".section .rodata\n.balign 16\n.global nuvio_blob_img_wordmark\nnuvio_blob_img_wordmark:\n.incbin \"" JELLY5_WORDMARK "\"\n.byte 0\n.global nuvio_blob_img_wordmark_end\nnuvio_blob_img_wordmark_end:\n.previous\n");
 extern const uint8_t nuvio_blob_img_wordmark[], nuvio_blob_img_wordmark_end[];
 ui_asset ui_asset_img_wordmark(void)
 {

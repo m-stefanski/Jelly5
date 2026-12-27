@@ -100,6 +100,11 @@ extern int g_ps5_user_id;
 #ifndef JELLY5_VERSION
 #define JELLY5_VERSION "0.0.1"
 #endif
+#ifndef JELLY5_APP_NAME   /* a variant's own (scripts/variant.py) */
+#define JELLY5_APP_NAME "Jelly5"
+#define JELLY5_DEVICE_PREFIX "jelly5"
+#define JELLY5_REPO "02dnot/Jelly5"
+#endif
 
 /* Development builds: the start-up timeline, in seconds since the process began
  * (the system's own clock, so the time before main counts too), with where the
@@ -429,12 +434,13 @@ bool draw_connection(double now);   /* below: the note when the server is out of
 bool s_conn_down = false;
 double s_conn_back_at = -10;
 
-/* "00.001.001" or "v0.1.1" as one comparable number (major, minor, patch). */
+/* "00.001.001", "v0.1.1" or a variant's "0.1.1-ms.3" as one comparable number
+ * (major, minor, patch, the variant's own). */
 long version_number(const std::string &v)
 {
-    int a = 0, b = 0, c = 0;
-    std::sscanf(v.c_str() + (v[0] == 'v' ? 1 : 0), "%d.%d.%d", &a, &b, &c);
-    return a * 1000000L + b * 1000L + c;
+    int a = 0, b = 0, c = 0, n = 0;
+    std::sscanf(v.c_str() + (v[0] == 'v' ? 1 : 0), "%d.%d.%d-%*[a-z].%d", &a, &b, &c, &n);
+    return (a * 1000000L + b * 1000L + c) * 10000L + n;
 }
 
 /* Opt-in (Innstillinger: Se etter oppdateringer): once a launch, ask GitHub for
@@ -448,8 +454,8 @@ void check_for_update()
     asked = true;
     jelly5::spawn([] {
         const jf::HttpResponse r =
-            jf::http_request("GET", "https://api.github.com/repos/02dnot/Jelly5/releases/latest",
-                             {"Accept: application/vnd.github+json", "User-Agent: Jelly5/" JELLY5_VERSION}, "", 10);
+            jf::http_request("GET", "https://api.github.com/repos/" JELLY5_REPO "/releases/latest",
+                             {"Accept: application/vnd.github+json", "User-Agent: " JELLY5_APP_NAME "/" JELLY5_VERSION}, "", 10);
         if (!r.ok())
             return;
         cJSON *j = cJSON_Parse(r.body.c_str());
@@ -458,8 +464,12 @@ void check_for_update()
         cJSON_Delete(j);
         evo_bt("jelly5: latest release %s, this is %s", latest.c_str(), JELLY5_VERSION);
         if (!latest.empty() && version_number(latest) > version_number(JELLY5_VERSION)) {
+            std::string text = T("Jelly5 %s er tilgjengelig – se GitHub");
+            const size_t at = text.find("Jelly5");
+            if (at != std::string::npos)
+                text.replace(at, 6, JELLY5_APP_NAME);
             char msg[160];
-            std::snprintf(msg, sizeof msg, T("Jelly5 %s er tilgjengelig – se GitHub"), latest.c_str());
+            std::snprintf(msg, sizeof msg, text.c_str(), latest.c_str());
             notify(msg);
         }
     });   /* no thread: not asked this launch */
@@ -2748,7 +2758,7 @@ int main()
     nuvio_input_open(s_user);
 
     char device[48];
-    std::snprintf(device, sizeof device, "jelly5-ps5-%d", s_user);
+    std::snprintf(device, sizeof device, JELLY5_DEVICE_PREFIX "-ps5-%d", s_user);
     s_device = device;
     settings::load_local();
     accounts::set_ps5_user(s_user);   /* each PS5 user keeps their own Jellyfin account */

@@ -6,6 +6,7 @@
                                  (asks first that Jelly5 is closed; --yes when it is known)
     scripts/deploy.py --check    only check that the console's FTP answers
     scripts/deploy.py --probe    upload the bring-up probe (PPSA99506) instead
+    JELLY5_VARIANT=name scripts/deploy.py    the variant built with the same setting
     scripts/deploy.py --help     this text (any other unknown argument too: nothing is sent)
 
 A first install is staged in /data/jelly5-staging/<TITLE_ID> and renamed into
@@ -68,6 +69,14 @@ def listdir(ftp, path):
 
 # The only trees this script may ever delete: Jelly5's own.
 OWN_PREFIXES = ("/data/homebrew/PPSA99505", "/data/homebrew/PPSA99506", "/data/homebrew/PPSA99507", "/data/jelly5-staging/")
+
+
+def variant_title_id():
+    """JELLY5_VARIANT's title ID (app/scripts/variant.py), or None."""
+    name = os.environ.get("JELLY5_VARIANT")
+    if not name:
+        return None
+    return json.load(open(os.path.join(ROOT, "variants", name, "variant.json")))["titleId"]
 
 
 def rm_rf(ftp, path, depth=0):
@@ -143,7 +152,7 @@ def main():
     elif "--media-probe" in sys.argv:   # JELLY5_PROBE=media build
         tid = "PPSA99507"
     else:
-        tid = json.load(open(os.path.join(ROOT, "app/sce_sys/param.json")))["titleId"]
+        tid = variant_title_id() or json.load(open(os.path.join(ROOT, "app/sce_sys/param.json")))["titleId"]
     local = os.path.join(ROOT, "app/build/app", tid)
     if not os.path.exists(os.path.join(local, "eboot.bin")):
         sys.exit(f"{local} has no eboot.bin - build first (app/scripts/build.sh)")
