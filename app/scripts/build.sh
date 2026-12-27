@@ -19,6 +19,8 @@
 #                                 # and the server transcodes AV1 (by default
 #                                 # FFmpeg 7.1 + libdav1d from
 #                                 # toolchain/av1-prefix, scripts/build-av1.sh)
+#   JELLY5_VARIANT=name ./scripts/build.sh  # variants/name: another name, title
+#                                 # ID and look, beside Jelly5 (scripts/variant.py)
 #
 # Output: build/app/PPSA99505/{eboot.bin, sce_sys/, sce_module/libc.prx}
 # The packaging steps follow the toolkit's app packaging (player mode);
@@ -117,6 +119,14 @@ json.dump(j, open(sys.argv[2], "w"), indent=2)
 PY
     PARAM="${BUILD}/probe-param.json"
 fi
+# JELLY5_VARIANT=name: the app as variants/name describes it. Without it, Jelly5.
+VARIANT_NAME="Jelly5"; VARIANT_VERSION=""; VARIANT_DIR=""
+if [[ -n "${JELLY5_VARIANT:-}" ]]; then
+    [[ -z "${JELLY5_PROBE:-}" ]] || die "JELLY5_VARIANT and JELLY5_PROBE exclude each other"
+    VARIANT_VARS="$(python3 "${APP_ROOT}/scripts/variant.py" "${JELLY5_VARIANT}")" || die "variant ${JELLY5_VARIANT}"
+    eval "${VARIANT_VARS}"
+    PARAM="${BUILD}/variant-param.json"
+fi
 TITLE_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["titleId"])' "${PARAM}")"
 APPDIR="${BUILD}/app/${TITLE_ID}"
 mkdir -p "${BUILD}/obj" "${BUILD}/host" "${BUILD}/stubs"
@@ -155,7 +165,9 @@ if [[ -z "${LOG_HOST}" && -n "${PS5_HOST}" ]]; then
             awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}' || true)"
     fi
 fi
-JELLY5_DEFS="-DJELLY5_VERSION=\\\"$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["contentVersion"])' "${PARAM}")\\\""
+VERSION="${VARIANT_VERSION:-$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["contentVersion"])' "${PARAM}")}"
+JELLY5_DEFS="-DJELLY5_VERSION=\\\"${VERSION}\\\""
+[[ -n "${VARIANT_DIR}" ]] && JELLY5_DEFS+=" -include build/variant.h" && ok "variant ${VARIANT_NAME} ${VERSION} (${TITLE_ID})"
 [[ -n "${JF_URL}" ]] && JELLY5_DEFS+=" -DJELLY5_SERVER=\\\"${JF_URL}\\\""
 [[ -n "${SEERR_URL}" ]] && JELLY5_DEFS+=" -DJELLY5_SEERR_URL=\\\"${SEERR_URL}\\\""
 (( AV1_ON )) && JELLY5_DEFS+=" -DJELLY5_AV1=1"
@@ -329,6 +341,7 @@ cp "${LIBC_PRX}" "${APPDIR}/sce_module/libc.prx"
 # pic0/pic1.dds: the home screen's backgrounds (scripts/make_dds.py); the PNGs are PS4-style leftovers
 for asset in icon0.png pic0.png pic1.png pic0.dds pic1.dds; do
     [[ -f "${APP_ROOT}/sce_sys/${asset}" ]] && cp "${APP_ROOT}/sce_sys/${asset}" "${APPDIR}/sce_sys/"
+    [[ -n "${VARIANT_DIR}" && -f "${VARIANT_DIR}/${asset}" ]] && cp "${VARIANT_DIR}/${asset}" "${APPDIR}/sce_sys/"
 done
 "${TOOL}" self --inspect --file "${APPDIR}/eboot.bin" | grep -E "integrity|digest" || true
 
@@ -340,8 +353,8 @@ if (( FFPFSC )); then
         "${APPDIR}" "${BUILD}/app/${TITLE_ID}.ffpfsc"
 fi
 if (( RELEASE )); then
-    VER="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["contentVersion"])' "${PARAM}")"
-    rm -f -- "${BUILD}/app/Jelly5-${VER}.zip"
+    ZIP="${VARIANT_NAME}-${VERSION}.zip"
+    rm -f -- "${BUILD}/app/${ZIP}"
     # The licences travel with the binaries (GPL, and the fonts' OFL).
     LIC="${BUILD}/app/licenses"
     rm -rf -- "${LIC}" && mkdir -p "${LIC}"
@@ -354,10 +367,10 @@ if (( RELEASE )); then
             "the AV1 prefix has no licence files: scripts/build-av1.sh --force"
         cp "${FF_LIB%/lib}"/share/licenses/* "${LIC}/"
     fi
-    (cd "${BUILD}/app" && zip -qr "Jelly5-${VER}.zip" "${TITLE_ID}" "${TITLE_ID}.ffpfsc" licenses)
+    (cd "${BUILD}/app" && zip -qr "${ZIP}" "${TITLE_ID}" "${TITLE_ID}.ffpfsc" licenses)
     # every entry 0777: an unpacker that keeps the stored modes would leave 0644, and the
     # console refuses to start the app (CE-107750-0)
-    python3 "${APP_ROOT}/scripts/zip-open-modes.py" "${BUILD}/app/Jelly5-${VER}.zip" >/dev/null
-    ok "release: ${BUILD#"${NUVIO_ROOT}/"}/app/Jelly5-${VER}.zip"
+    python3 "${APP_ROOT}/scripts/zip-open-modes.py" "${BUILD}/app/${ZIP}" >/dev/null
+    ok "release: ${BUILD#"${NUVIO_ROOT}/"}/app/${ZIP}"
 fi
 ok "app: ${APPDIR#"${NUVIO_ROOT}/"}/"

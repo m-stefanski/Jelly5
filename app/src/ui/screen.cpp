@@ -305,7 +305,19 @@ void draw_drift(const gfx::Rect &full, const gfx::Texture *t, float a, double ag
     gfx::image_uv(full, t, cu - hw, cv - hv, cu + hw, cv + hv, a, 0);
 }
 
-float brand_width(float size) { return size * 880.f / 300.f; }
+/* A variant's own (scripts/variant.py); these are Jelly5's. */
+#ifndef JELLY5_APP_NAME
+#define JELLY5_APP_NAME "Jelly5"
+#endif
+#ifndef JELLY5_WORDMARK_W
+#define JELLY5_WORDMARK_W 880
+#endif
+#ifndef JELLY5_BACKDROP_GLOWS   /* as make_backdrop.py's GLOWS */
+#define JELLY5_BACKDROP_BASE 7, 7, 12
+#define JELLY5_BACKDROP_GLOWS {38, 92, 255, 0.04f, 0.06f, 0.62f, 0.34f}, {128, 58, 236, 0.98f, 1.02f, 0.58f, 0.30f}
+#endif
+
+float brand_width(float size) { return size * (float)JELLY5_WORDMARK_W / 300.f; }
 
 const gfx::Texture *launch_backdrop()
 {
@@ -319,10 +331,7 @@ const gfx::Texture *launch_backdrop()
     struct Glow {
         float r, g, b, cx, cy, radius, k;
     };
-    static const Glow glows[] = {   /* as make_backdrop.py's GLOWS */
-        {38, 92, 255, 0.04f, 0.06f, 0.62f, 0.34f},
-        {128, 58, 236, 0.98f, 1.02f, 0.58f, 0.30f},
-    };
+    static const Glow glows[] = {JELLY5_BACKDROP_GLOWS};
     constexpr int n = sizeof glows / sizeof glows[0];
     /* Separable: exp(-(dx² + dy²) / r²) = exp(-dx² / r²) · exp(-dy² / r²). */
     std::vector<float> gx(n * w), gy(n * h);
@@ -343,7 +352,7 @@ const gfx::Texture *launch_backdrop()
     uint32_t seed = 0x9e3779b9u;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
-            float c[3] = {7, 7, 12};
+            float c[3] = {JELLY5_BACKDROP_BASE};
             for (int i = 0; i < n; i++) {
                 const float f = gy[i * h + y] * gx[i * w + x];
                 c[0] += f * glows[i].r, c[1] += f * glows[i].g, c[2] += f * glows[i].b;
@@ -372,7 +381,7 @@ static const gfx::Texture *wordmark()
         tried = true;
         const ui_asset a = ui_asset_img_wordmark();
         ui_image img;
-        if (a.data && ui_image_decode(a.data, a.size, 880, 300, &img) == 0) {
+        if (a.data && ui_image_decode(a.data, a.size, JELLY5_WORDMARK_W, 300, &img) == 0) {
             t = gfx::texture_from_image(&img);
             ui_image_free(&img);
         }
@@ -384,9 +393,9 @@ float draw_brand(float x, float baseline, float size, float opacity, bool glow)
 {
     const gfx::Texture *t = wordmark();
     if (!t) {   /* the asset failed: plain type */
-        return gfx::text(x, baseline, "Jelly5", {gfx::Bold, size}, alpha(kText, opacity));
+        return gfx::text(x, baseline, JELLY5_APP_NAME, {gfx::Bold, size}, alpha(kText, opacity));
     }
-    const float h = size, w = h * 880.f / 300.f;
+    const float h = size, w = brand_width(size);
     const gfx::Rect r{x, baseline - h * 231.f / 300.f, w, h};
     (void)glow;   /* the wordmark carries its own soft light */
     gfx::image(r, t, opacity, 0, false);

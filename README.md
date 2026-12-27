@@ -220,6 +220,8 @@ On macOS, run the build with Homebrew's bash: `"$(brew --prefix)/bin/bash" scrip
 
 A plain `scripts/build.sh` is a development build: it reads the git-ignored `.env.local` (`JF_URL`, `PS5_HOST`, …), uses `JF_URL` as the default server, and sends a debug log over UDP to the build machine (`scripts/log.sh`). `scripts/deploy.py` uploads it to the console over FTP.
 
+`JELLY5_VARIANT=<name> scripts/build.sh` builds `variants/<name>/` instead: the same app with its own name, title ID, icon and version suffix, so it installs beside Jelly5. `app/scripts/variant.py` describes the files.
+
 Tests run on the build machine (they need libcurl's headers: `libcurl4-openssl-dev` on Debian/Ubuntu, included with macOS):
 
 - `app/tests/host/run.sh`: the client against your Jellyfin server (`JF_URL`, `JF_USER`, `JF_PASS` in `.env.local`); `run.sh emby` against Emby (`EMBY_URL`, `EMBY_USER`, `EMBY_PASS`)
