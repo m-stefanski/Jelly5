@@ -39,6 +39,13 @@ void evo_boot_log_kick(void);
 /* Crash-handler use only: write still-queued lines to `fd` (no locks). */
 void evo_boot_log_crash_drain(int fd);
 
+#ifdef JELLY5_LOG_FILE
+/* The folder the log went to, or NULL; and one line from the crash handler,
+ * written at once without locks. */
+const char *evo_boot_log_dir(void);
+void evo_boot_log_crash_line(const char *s);
+#endif
+
 /* Preferred names for new code — the file carries far more than the boot. */
 #define evo_log        evo_boot_log
 #define evo_log_flush  evo_boot_log_flush

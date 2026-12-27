@@ -54,6 +54,85 @@ static int    g_q_dropped;
 static int    g_want_sync;
 static int    g_writer_up;
 
+#ifdef JELLY5_LOG_FILE
+/*
+ * Jelly5 diagnostic build (JELLY5_LOG_FILE=1): the log goes to a folder on the
+ * console, readable over FTP. One file per start, the newest without a number;
+ * the older ones move up, the oldest goes. A file that reaches the cap does the
+ * same, so a line logged in a loop cannot fill the disk.
+ */
+#include <sys/stat.h>
+#define JL_KEEP 10
+#define JL_CAP  (32u * 1024u * 1024u)
+static const char *const k_jl_dirs[] = {"/data/jellyms/logs", "/download0/jelly5/logs"};
+static const char *g_jl_dir;
+static size_t g_jl_size;
+
+static void jl_name(char *out, size_t len, const char *dir, int n)
+{
+    if (n)
+        snprintf(out, len, "%s/jellyms.%d.log", dir, n);
+    else
+        snprintf(out, len, "%s/jellyms.log", dir);
+}
+
+static FILE *jl_open_in(const char *dir)
+{
+    char from[128], to[128];
+    jl_name(from, sizeof from, dir, 0);
+    FILE *old = fopen(from, "r");
+    if (old) {   /* only then is there anything to move */
+        fclose(old);
+        jl_name(to, sizeof to, dir, JL_KEEP - 1);
+        unlink(to);
+        for (int n = JL_KEEP - 2; n >= 0; n--) {
+            jl_name(from, sizeof from, dir, n);
+            jl_name(to, sizeof to, dir, n + 1);
+            rename(from, to);
+        }
+    }
+    jl_name(from, sizeof from, dir, 0);
+    return fopen(from, "a");
+}
+
+static FILE *jl_open(void)
+{
+    g_jl_size = 0;
+    if (g_jl_dir)
+        return jl_open_in(g_jl_dir);
+    mkdir("/data/jellyms", 0777);
+    mkdir("/download0/jelly5", 0777);
+    for (size_t i = 0; i < sizeof k_jl_dirs / sizeof k_jl_dirs[0]; i++) {
+        mkdir(k_jl_dirs[i], 0777);
+        FILE *fp = jl_open_in(k_jl_dirs[i]);
+        if (fp) {
+            g_jl_dir = k_jl_dirs[i];
+            return fp;
+        }
+    }
+    return NULL;
+}
+
+const char *evo_boot_log_dir(void) { return g_jl_dir; }
+
+/* Crash handler only: straight to the file, no locks (the crashed thread may
+ * hold them). */
+void evo_boot_log_crash_line(const char *s)
+{
+    FILE *fp = g_fp;
+    if (!fp)
+        return;
+    const int fd = fileno(fp);
+    const size_t n = g_q_len;   /* what is still queued comes first */
+    if (n && n <= BL_QUEUE_CAP)
+        (void)write(fd, g_q, n);
+    g_q_len = 0;
+    (void)write(fd, s, strlen(s));
+    (void)write(fd, "\n", 1);
+    fsync(fd);
+}
+#endif
+
 /* Take the queue and write it. Caller holds nothing; returns bytes written. */
 static size_t bl_drain(int do_sync)
 {
@@ -78,6 +157,13 @@ static size_t bl_drain(int do_sync)
         fflush(g_fp);
         if (do_sync)
             fsync(fileno(g_fp));
+#ifdef JELLY5_LOG_FILE
+        g_jl_size += n;
+        if (g_jl_size > JL_CAP) {
+            fclose(g_fp);
+            g_fp = jl_open();
+        }
+#endif
     }
     pthread_mutex_unlock(&g_io_lock);
     return n;
@@ -316,8 +402,15 @@ void evo_boot_log(const char *fmt, ...)
 
 void evo_boot_log_flush(void)
 {
+#ifdef JELLY5_LOG_FILE
+    static int opened;   /* one opener: two would move the files twice */
+    if (!g_fp && __atomic_exchange_n(&opened, 1, __ATOMIC_ACQ_REL))
+        return;
+#endif
     if (!g_fp) {
-#ifdef EVO_LOG_TO_USB
+#if defined(JELLY5_LOG_FILE)
+        FILE *fp = jl_open();
+#elif defined(EVO_LOG_TO_USB)
         FILE *fp = fopen(EVO_LOG_PATH, "a");
 #else
         FILE *fp = NULL;   /* Jelly5: never a file on the viewer's USB stick (dev builds log over UDP) */

@@ -65,6 +65,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cxxabi.h>
+#include <exception>
 #include <map>
 #include <set>
 #include <memory>
@@ -75,6 +77,8 @@
 #include <ucontext.h>
 #include <string>
 #include <sys/stat.h>
+#include <system_error>
+#include <typeinfo>
 #include <thread>
 #include <time.h>
 #include <unistd.h>
@@ -110,6 +114,9 @@ extern int g_ps5_user_id;
  * (the system's own clock, so the time before main counts too), with where the
  * pictures came from. Each mark once per start. */
 extern "C" uint64_t sceKernelGetProcessTime(void);
+#ifdef JELLY5_LOG_FILE
+extern "C" void evo_log_alloc_state(const char *when);   /* PlaybackController.cpp */
+#endif
 #ifdef JELLY5_LOG_HOST
 static void startup_mark(const char *what)
 {
@@ -278,6 +285,88 @@ void av_log_to_boot_log(void *, int level, const char *fmt, va_list vl)
 extern "C" char __ehdr_start[] __attribute__((weak));
 constexpr uintptr_t kCodeSpan = 32u << 20;
 
+#ifdef JELLY5_LOG_FILE
+pthread_t s_main_thread;
+
+/* The end of the mapping p lies in, asked of the kernel; 0 when it will not say.
+ * For a stack pointer that is the top of the stack. Takes no memory. */
+extern "C" int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, int *prot);
+uintptr_t mapping_end(uintptr_t p)
+{
+    void *start = nullptr, *end = nullptr;
+    int prot = 0;
+    if (sceKernelQueryMemoryProtection((void *)p, &start, &end, &prot) != 0 || (uintptr_t)end <= p)
+        return 0;
+    return (uintptr_t)end;
+}
+
+/* The callers, by the chain of frame pointers: offsets into the app, or the plain
+ * address for system code. */
+void log_frames(const char *what, uintptr_t fp)
+{
+    const uintptr_t lo = (uintptr_t)__ehdr_start, hi = lo + kCodeSpan;
+    const uintptr_t top = mapping_end(fp);
+    char line[768];
+    int n = std::snprintf(line, sizeof line, "jelly5: %s frames (app at %#lx):", what, (unsigned long)lo);
+    for (int i = 0; i < 32 && top && !(fp & 7) && fp + 16 <= top && n < (int)sizeof line - 24; i++) {
+        const uintptr_t next = ((const uintptr_t *)fp)[0], ret = ((const uintptr_t *)fp)[1];
+        const bool ours = ret >= lo && ret < hi;
+        n += std::snprintf(line + n, sizeof line - n, ours ? " +%#lx" : " %#lx", (unsigned long)(ours ? ret - lo : ret));
+        if (next <= fp)
+            break;
+        fp = next;
+    }
+    evo_boot_log_crash_line(line);
+}
+
+/* An exception nobody caught: which one, and who threw it (the stack is still whole). */
+void on_terminate()
+{
+    static std::atomic_flag once = ATOMIC_FLAG_INIT;
+    if (!once.test_and_set()) {
+        char line[384];
+        const std::type_info *type = abi::__cxa_current_exception_type();
+        std::snprintf(line, sizeof line, "jelly5: TERMINATE exception=%s", type ? type->name() : "none");
+        evo_boot_log_crash_line(line);
+        log_frames("terminate", (uintptr_t)__builtin_frame_address(0));
+        if (type) {
+            try {
+                throw;
+            } catch (const std::system_error &e) {
+                std::snprintf(line, sizeof line, "jelly5: what: %s (code %d)", e.what(), e.code().value());
+                evo_boot_log_crash_line(line);
+            } catch (const std::exception &e) {
+                std::snprintf(line, sizeof line, "jelly5: what: %s", e.what());
+                evo_boot_log_crash_line(line);
+            } catch (...) {
+            }
+        }
+    }
+    std::abort();
+}
+
+/* Can the system still make a lock? Both kinds the app depends on: OpenSSL's
+ * (pthread_rwlock_init) and a std::mutex's (made at its first lock). The addresses
+ * show whether the system's heap keeps growing. */
+void log_lock_probe()
+{
+    pthread_rwlock_t rw{};
+    const int rw_rc = pthread_rwlock_init(&rw, nullptr);
+    void *const rw_at = rw_rc == 0 ? *(void **)&rw : nullptr;
+    if (rw_rc == 0)
+        pthread_rwlock_destroy(&rw);
+    pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
+    const int mx_rc = pthread_mutex_lock(&mx);
+    void *const mx_at = mx_rc == 0 ? *(void **)&mx : nullptr;
+    if (mx_rc == 0) {
+        pthread_mutex_unlock(&mx);
+        pthread_mutex_destroy(&mx);
+    }
+    evo_boot_log("jelly5: locks%s rwlock rc=%d at=%p mutex rc=%d at=%p", rw_rc || mx_rc ? " FAILED" : "", rw_rc, rw_at,
+                 mx_rc, mx_at);
+}
+#endif
+
 void crash_handler(int sig, siginfo_t *si, void *ctx)
 {
     static volatile int s_in_crash = 0;
@@ -285,7 +374,17 @@ void crash_handler(int sig, siginfo_t *si, void *ctx)
         signal(sig, SIG_DFL);
         return;
     }
+#ifndef JELLY5_LOG_FILE
     evo_bt("jelly5: CRASH signal=%d addr=%p", sig, si ? si->si_addr : nullptr);
+#else
+    {
+        char head[160];
+        std::snprintf(head, sizeof head, "jelly5: CRASH signal=%d code=%d addr=%p thread=%p main=%d", sig,
+                      si ? si->si_code : 0, si ? si->si_addr : nullptr, (void *)pthread_self(),
+                      pthread_equal(pthread_self(), s_main_thread) ? 1 : 0);
+        evo_boot_log_crash_line(head);
+    }
+#endif
     /* Where: the faulting instruction and the code addresses on the stack, as
      * offsets into the app (llvm-symbolizer --obj=build/llvm-pie.elf 0x...). An
      * abort's own address is inside abort(); its callers are on the stack. Only
@@ -304,6 +403,10 @@ void crash_handler(int sig, siginfo_t *si, void *ctx)
                 top = (uintptr_t)base + size;
             pthread_attr_destroy(&attr);
         }
+#ifdef JELLY5_LOG_FILE
+        if (!top)   /* pthread would not say (it needs memory for that): ask the kernel */
+            top = mapping_end(rsp);
+#endif
         char line[512];
         int n = std::snprintf(line, sizeof line, "jelly5: crash at %s%#lx; stack:", rip >= lo && rip < hi ? "+" : "",
                               (unsigned long)(rip >= lo && rip < hi ? rip - lo : rip));
@@ -318,9 +421,16 @@ void crash_handler(int sig, siginfo_t *si, void *ctx)
         } else {
             n += std::snprintf(line + n, sizeof line - n, " (bounds unknown)");
         }
+#ifdef JELLY5_LOG_FILE
+        evo_boot_log_crash_line(line);
+        log_frames("crash", (uintptr_t)uc->uc_mcontext.mc_rbp);
+#else
         evo_bt("%s", line);
+#endif
     }
+#ifndef JELLY5_LOG_FILE
     evo_boot_log_flush();
+#endif
     signal(sig, SIG_DFL);   /* re-fault so the kernel writes its crash report */
 }
 
@@ -334,7 +444,53 @@ void install_crash_handler()
     sigaction(SIGSEGV, &sa, nullptr);
     sigaction(SIGBUS, &sa, nullptr);
     sigaction(SIGABRT, &sa, nullptr);
+#ifdef JELLY5_LOG_FILE
+    sigaction(SIGILL, &sa, nullptr);
+    sigaction(SIGFPE, &sa, nullptr);
+    sigaction(SIGTRAP, &sa, nullptr);
+    sigaction(SIGSYS, &sa, nullptr);
+#endif
 }
+
+#ifdef JELLY5_LOG_FILE
+void log_wall_clock(const char *what)
+{
+    const time_t t = time(nullptr);
+    struct tm tm;
+    std::memset(&tm, 0, sizeof tm);
+    localtime_r(&t, &tm);
+    evo_boot_log("jelly5: %s %04d-%02d-%02d %02d:%02d:%02d", what, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                 tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+
+/* Every 30 s the time and the memory; and a line when the console has slept
+ * (either clock jumped over a one-second wait). */
+void *diagnostics_thread(void *)
+{
+    double mono = now_s();
+    time_t wall = time(nullptr);
+    for (unsigned n = 0;; n++) {
+        if (n % 30 == 0) {
+            log_wall_clock("alive");
+            evo_log_alloc_state("alive");
+            evo_mem_budget_log("alive");
+            log_lock_probe();
+        }
+        usleep(1000 * 1000);
+        const double mono_now = now_s();
+        const time_t wall_now = time(nullptr);
+        if (mono_now - mono > 10.0 || wall_now - wall > 10) {
+            evo_boot_log("jelly5: WOKE after a gap: wall %lld s, monotonic %.1f s", (long long)(wall_now - wall),
+                         mono_now - mono);
+            log_wall_clock("woke");
+            evo_boot_log_flush();
+        }
+        mono = mono_now;
+        wall = wall_now;
+    }
+    return nullptr;
+}
+#endif
 
 int init_hardware()
 {
@@ -2740,8 +2896,25 @@ extern "C" __attribute__((weak)) const char *nuvio_import_null(int) { return nul
 
 int main()
 {
+#ifdef JELLY5_LOG_FILE
+    s_main_thread = pthread_self();
+    std::set_terminate(on_terminate);
+#endif
     install_crash_handler();
     evo_bt("jelly5: app start " JELLY5_VERSION);
+#ifdef JELLY5_LOG_FILE
+    evo_boot_log_flush();
+    log_wall_clock("log opened");
+    if (const char *dir = evo_boot_log_dir())
+        notify((std::string("JellyMS log: ") + dir).c_str());
+    else
+        notify("JellyMS: no log file could be opened");
+    {
+        pthread_t d;
+        if (pthread_create(&d, nullptr, diagnostics_thread, nullptr) == 0)
+            pthread_detach(d);
+    }
+#endif
     startup_mark("main");
     for (int i = 0; i < nuvio_import_count(); i++)
         if (const char *name = nuvio_import_null(i))
